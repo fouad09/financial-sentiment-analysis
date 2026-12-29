@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 # Required AWS resources: ECR repo finbert-api, ECS cluster finbert-cluster,
 # ECS service finbert-api-service, and task definition finbert-api.
@@ -116,10 +117,17 @@ jobs:
           docker push "${REGISTRY}/${ECR_REPOSITORY}:latest"
           echo "image=${image}" >> "$GITHUB_OUTPUT"
 
+
   deploy:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Verify build image output
+        env:
+          BUILD_IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          test -n "$BUILD_IMAGE"
+          echo "Deploying image: $BUILD_IMAGE"
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -129,9 +137,11 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
       - name: Download current ECS task definition
         run: |
+          set -euo pipefail
           aws ecs describe-task-definition \
             --task-definition "$TASK_DEFINITION" \
             --query taskDefinition > task-definition.json
+          jq -e '.containerDefinitions | length > 0' task-definition.json > /dev/null
       - name: Render task definition with new image
         id: render
         uses: aws-actions/amazon-ecs-render-task-definition@v1
