@@ -6,14 +6,14 @@ Run:
     python scripts/evaluate.py
 """
 
-import os
 import json
+import os
 from importlib.metadata import version
 
+import mlflow
 import pandas as pd
 from dotenv import load_dotenv
 from huggingface_hub import hf_hub_download
-import mlflow
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
