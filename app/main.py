@@ -30,14 +30,24 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("sentiment-api")
 
 LABEL_MAP = {
+    "0": "negative",
+    "0.0": "negative",
     "label_0": "negative",
+    "1": "neutral",
+    "1.0": "neutral",
     "label_1": "neutral",
+    "2": "positive",
+    "2.0": "positive",
     "label_2": "positive",
 }
 
 def _normalize_sentiment(raw_label: str) -> str:
     normalized = str(raw_label).strip().lower()
-    return LABEL_MAP.get(normalized, normalized)
+    if normalized in LABEL_MAP:
+        return LABEL_MAP[normalized]
+    if normalized.endswith(".0") and normalized[:-2] in LABEL_MAP:
+        return LABEL_MAP[normalized[:-2]]
+    return normalized
 
 def log(level: str, message: str, **kwargs) -> None:
     entry = {
