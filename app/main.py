@@ -29,6 +29,15 @@ except ModuleNotFoundError:
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("sentiment-api")
 
+LABEL_MAP = {
+    "label_0": "negative",
+    "label_1": "neutral",
+    "label_2": "positive",
+}
+
+def _normalize_sentiment(raw_label: str) -> str:
+    normalized = str(raw_label).strip().lower()
+    return LABEL_MAP.get(normalized, normalized)
 
 def log(level: str, message: str, **kwargs) -> None:
     entry = {
@@ -104,13 +113,17 @@ def run_predictions(texts: list[str]) -> list[PredictionResult]:
                     length=len(text),
                 )
 
+        pipeline = classifiers.get("sentiment")
+        if pipeline is None:
+            raise HTTPException(status_code=503, detail="Model is not loaded")
+
         start = time.perf_counter()
-        results = classifiers["sentiment"](texts)
+        results = pipeline(texts)
         latency_ms = (time.perf_counter() - start) * 1000
 
         predictions = []
         for text, result in zip(texts, results):
-            sentiment = result["label"]
+            sentiment = _normalize_sentiment(result["label"])
             confidence = float(result["score"])
             predictions.append(
                 PredictionResult(

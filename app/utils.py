@@ -2,10 +2,12 @@
 Model loading utilities.
 """
 
+import logging
 import os
 
 from transformers import pipeline
 
+logger = logging.getLogger("sentiment-api")
 
 def load_classifier():
     """
@@ -15,7 +17,7 @@ def load_classifier():
       - "mlflow" (default) — loads from the MLflow Model Registry
       - "huggingface"       — loads directly from HuggingFace Hub (used in CI/prod)
     """
-    model_source = os.getenv("MODEL_SOURCE", "mlflow")
+    model_source = os.getenv("MODEL_SOURCE", "mlflow").strip().lower()
 
     if model_source == "huggingface":
         hf_model_id = os.getenv("HF_MODEL_ID", "baptle/FinBERT_market_based")
@@ -27,6 +29,11 @@ def load_classifier():
             device="cpu",
         )
 
+    if model_source != "mlflow":
+        raise ValueError(
+            f"Unsupported MODEL_SOURCE={model_source!r}; expected 'huggingface' or 'mlflow'."
+        )
+
     import mlflow.transformers
 
     model_name = os.getenv("MODEL_NAME", "finbert")
@@ -34,4 +41,5 @@ def load_classifier():
     tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
     print(f"Loading model from MLflow: models:/{model_name}@{model_alias}")
     mlflow.set_tracking_uri(tracking_uri)
-    return mlflow.transformers.load_model(f"models:/{model_name}@{model_alias}")
+    loaded = mlflow.transformers.load_model(f"models:/{model_name}@{model_alias}")
+    return loaded
