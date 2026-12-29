@@ -12,6 +12,8 @@ from importlib.metadata import version
 
 import pandas as pd
 from dotenv import load_dotenv
+from huggingface_hub import hf_hub_download
+import mlflow
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
@@ -19,10 +21,12 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
 )
-from huggingface_hub import hf_hub_download
-from transformers import pipeline, AutoConfig, AutoTokenizer, AutoModelForSequenceClassification
-
-import mlflow
+from transformers import (
+    AutoConfig,
+    AutoModelForSequenceClassification,
+    AutoTokenizer,
+    pipeline,
+)
 
 load_dotenv(override=True)
 
