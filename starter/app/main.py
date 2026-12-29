@@ -8,35 +8,48 @@ Endpoints:
     GET  /metrics         — Prometheus metrics
 """
 
+import json
+import logging
 import os
+import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
 from utils import load_classifier
 
-# TODO (Task 6)
-# Configure the Python logger using basicConfig.
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+logger = logging.getLogger("sentiment-api")
 
 
-# TODO (Task 6)
-# Implement a structured logging helper that emits each log entry as a JSON
-# object containing at least a timestamp, level, and message field.
 def log(level: str, message: str, **kwargs) -> None:
-    pass
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "level": level,
+        "message": message,
+        **kwargs,
+    }
+    log_method = getattr(logger, level.lower(), logger.info)
+    log_method(json.dumps(entry, default=str))
 
 
-# TODO (Task 6)
-# Define the following Prometheus metrics:
-# 1. A Counter for the total number of prediction requests, labelled by sentiment.
-# 2. A Histogram for prediction latency in milliseconds.
-# 3. A Counter for the total number of prediction errors.
-# Then instrument run_predictions() to update each metric accordingly.
-# Documentation: https://prometheus.io/docs/concepts/metric_types/
-PREDICTION_REQUESTS = None
-PREDICTION_LATENCY = None
-PREDICTION_ERRORS = None
+PREDICTION_REQUESTS = Counter(
+    "prediction_requests_total",
+    "Total number of prediction requests",
+    ["sentiment"],
+)
+PREDICTION_LATENCY = Histogram(
+    "prediction_latency_milliseconds",
+    "Prediction latency in milliseconds",
+    buckets=(5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+)
+PREDICTION_ERRORS = Counter(
+    "prediction_errors_total",
+    "Total number of prediction errors",
+)
 
 load_dotenv()
 
@@ -71,62 +84,78 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Sentiment Analysis API", lifespan=lifespan)
 
 
+def _require_model():
+    if classifiers.get("sentiment") is None:
+        raise HTTPException(status_code=503, detail="Model is not loaded")
+
+
 def run_predictions(texts: list[str]) -> list[PredictionResult]:
     try:
-        # TODO (Task 3): Log a warning using log() if any input text exceeds 2000
-        # characters — the model will silently truncate it, so this makes it visible.
+        for text in texts:
+            if len(text) > 2000:
+                log(
+                    "WARNING",
+                    "Input text exceeds 2000 characters and will be truncated",
+                    length=len(text),
+                )
 
-        # TODO (Task 3): Record the start time, run batch inference using
-        # classifiers["sentiment"], and compute latency_ms from start to finish.
+        start = time.perf_counter()
+        results = classifiers["sentiment"](texts)
+        latency_ms = (time.perf_counter() - start) * 1000
 
-        # TODO (Task 3): Build and return a list of PredictionResult objects from
-        # the inference results (each result has "label" and "score" keys).
+        predictions = []
+        for text, result in zip(texts, results):
+            sentiment = result["label"]
+            confidence = float(result["score"])
+            predictions.append(
+                PredictionResult(
+                    text=text,
+                    sentiment=sentiment,
+                    confidence=confidence,
+                    latency_ms=latency_ms,
+                )
+            )
+            PREDICTION_LATENCY.observe(latency_ms)
+            PREDICTION_REQUESTS.labels(sentiment=sentiment).inc()
+            log(
+                "INFO",
+                "Prediction completed",
+                sentiment=sentiment,
+                confidence=confidence,
+                latency_ms=latency_ms,
+            )
+        return predictions
+    except Exception as exc:
+        PREDICTION_ERRORS.inc()
+        log("ERROR", "Prediction failed", error=str(exc))
+        raise
 
-        # TODO (Task 6): Observe latency_ms on PREDICTION_LATENCY and increment
-        # PREDICTION_REQUESTS (labelled by sentiment) for each prediction.
 
-        # TODO (Task 6): Log each prediction using log() with sentiment, confidence,
-        # and latency_ms fields.
-        raise NotImplementedError
-    except Exception as e:
-        # TODO (Task 6): Increment PREDICTION_ERRORS, log the error using log(),
-        # then re-raise.
-        raise e
-
-
-# TODO (Task 6): Implement the /metrics endpoint.
-# Return the Prometheus metrics in the correct format using generate_latest()
-# and CONTENT_TYPE_LATEST.
-# Documentation: https://prometheus.io/docs/instrumenting/exposition_formats/
 @app.get("/metrics")
 def metrics():
-    raise NotImplementedError
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-# TODO: Implement the /health endpoint.
-# Return {"status": "ok"} when the model
-# is loaded, and raise an HTTP 503 error when it is not.
 @app.get("/health")
 def health():
-    raise NotImplementedError
+    _require_model()
+    return {"status": "ok"}
 
 
-# TODO: Implement the POST /predict endpoint.
-# Accept a PredictRequest and return a PredictionResult.
-# Return HTTP 503 if the model is not loaded
-# Return HTTP 422 if the text is empty
 @app.post("/predict", response_model=PredictionResult)
 def predict(request: PredictRequest):
-    raise NotImplementedError
+    _require_model()
+    if not request.text.strip():
+        raise HTTPException(status_code=422, detail="text must not be empty")
+    return run_predictions([request.text])[0]
 
 
-# TODO: Implement the POST /predict/batch endpoint.
-# Accept a PredictBatchRequest and return a list of PredictionResult.
-# Return HTTP 503 if the model is not loaded
-# and HTTP 422 if the texts list is empty.
 @app.post("/predict/batch", response_model=list[PredictionResult])
 def predict_batch(request: PredictBatchRequest):
-    raise NotImplementedError
+    _require_model()
+    if not request.texts:
+        raise HTTPException(status_code=422, detail="texts must not be empty")
+    return run_predictions(request.texts)
 
 
 if __name__ == "__main__":
