@@ -13,13 +13,18 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
-from utils import load_classifier
+
+try:
+    from app.utils import load_classifier
+except ModuleNotFoundError:
+    from utils import load_classifier
+
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("sentiment-api")
@@ -27,7 +32,7 @@ logger = logging.getLogger("sentiment-api")
 
 def log(level: str, message: str, **kwargs) -> None:
     entry = {
-        "timestamp": datetime.now(timezone.UTC).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "level": level,
         "message": message,
         **kwargs,
