@@ -1,4 +1,3 @@
-# TODO (Task 1)
 # Define a two-stage data pipeline. 
 # The first stage `prepare` downloads and prepares the financial phrase bank 
 # dataset from HuggingFace. You can use the provided script `load_data.py` in
