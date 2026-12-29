@@ -45,14 +45,17 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: huggingface-${{ hashFiles('requirements.txt') }}
-          restore-keys: huggingface-
+          key: huggingface-v2-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            huggingface-v2-
+            huggingface-
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run integration tests
         env:
           MODEL_SOURCE: huggingface
-        run: pytest tests/
+          PYTHONPATH: .
+        run: pytest tests/ -vv --tb=short -rA
 
   deepchecks:
     runs-on: ubuntu-latest
@@ -67,8 +70,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: huggingface-${{ hashFiles('requirements.txt') }}
-          restore-keys: huggingface-
+          key: huggingface-v2-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            huggingface-v2-
+            huggingface-
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Generate data
@@ -76,6 +81,7 @@ jobs:
       - name: Run Deepchecks
         env:
           MODEL_SOURCE: huggingface
+          PYTHONPATH: .
         run: python scripts/run_deepchecks.py
 
   build:
@@ -140,4 +146,3 @@ jobs:
           service: ${{ env.ECS_SERVICE }}
           cluster: ${{ env.ECS_CLUSTER }}
           wait-for-service-stability: true
-
