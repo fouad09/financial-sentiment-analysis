@@ -5,14 +5,13 @@ name: test-and-deploy
 
 on:
   push:
-    branches:
-      - main
+    branches: ["main"]
   workflow_dispatch:
 
-# Required AWS resources: ECR repo finbert-api, ECS cluster finbert-cluster,
-# ECS service finbert-api-service, and task definition finbert-api.
-# Secrets: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
-# AWS_REGION, and ECR_REGISTRY.
+permissions:
+  id-token: write
+  contents: read
+
 env:
   ECR_REPOSITORY: finbert-api
   TASK_DEFINITION: finbert-api
@@ -91,6 +90,7 @@ jobs:
     needs: [test, deepchecks]
     outputs:
       image_tag: ${{ steps.push.outputs.image_tag }}
+      registry: ${{ steps.login-ecr.outputs.registry }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure AWS credentials
@@ -101,14 +101,13 @@ jobs:
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ secrets.AWS_REGION }}
       - name: Log in to Amazon ECR
+        id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
       - name: Build, tag, and push image
         id: push
-        env:
-          REGISTRY: ${{ secrets.ECR_REGISTRY }}
         run: |
           set -euo pipefail
-          registry="${REGISTRY:-472824559320.dkr.ecr.us-east-1.amazonaws.com}"
+          registry="${{ steps.login-ecr.outputs.registry }}"
           short_sha=$(git rev-parse --short HEAD)
           timestamp=$(date -u +%Y%m%d%H%M%S)
           image_tag="${short_sha}-${timestamp}"
@@ -124,17 +123,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Construct image URI
-        id: img
-        env:
-          IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
-          REGISTRY: ${{ secrets.ECR_REGISTRY }}
-        run: |
-          set -euo pipefail
-          test -n "$IMAGE_TAG"
-          registry="${REGISTRY:-472824559320.dkr.ecr.us-east-1.amazonaws.com}"
-          echo "image=${registry}/${ECR_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Deploying tag: ${IMAGE_TAG}"
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -142,20 +130,38 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ secrets.AWS_REGION }}
-      - name: Download current ECS task definition
+      - name: Download and sanitize ECS task definition
         run: |
           set -euo pipefail
           aws ecs describe-task-definition \
             --task-definition "$TASK_DEFINITION" \
             --query taskDefinition > task-definition.json
-          jq -e '.containerDefinitions | length > 0' task-definition.json > /dev/null
+
+          jq '
+            .containerDefinitions |= map(
+              if .logConfiguration.options then
+                .logConfiguration.options |= del(."awslogs-create-group")
+              else . end
+            ) |
+            del(
+              .taskDefinitionArn,
+              .revision,
+              .status,
+              .requiresAttributes,
+              .compatibilities,
+              .registeredAt,
+              .registeredBy,
+              .deregisteredAt
+            )
+          ' task-definition.json > task-definition-clean.json
+          jq -e '.containerDefinitions | length > 0' task-definition-clean.json > /dev/null
       - name: Render task definition with new image
         id: render
         uses: aws-actions/amazon-ecs-render-task-definition@v1
         with:
-          task-definition: task-definition.json
+          task-definition: task-definition-clean.json
           container-name: ${{ env.CONTAINER_NAME }}
-          image: ${{ steps.img.outputs.image }}
+          image: ${{ needs.build.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.build.outputs.image_tag }}
       - name: Deploy to ECS Fargate
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
