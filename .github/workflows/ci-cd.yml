@@ -90,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test, deepchecks]
     outputs:
-      image: ${{ steps.push.outputs.image }}
+      image_tag: ${{ steps.push.outputs.image_tag }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure AWS credentials
@@ -107,27 +107,34 @@ jobs:
         env:
           REGISTRY: ${{ secrets.ECR_REGISTRY }}
         run: |
+          set -euo pipefail
+          registry="${REGISTRY:-472824559320.dkr.ecr.us-east-1.amazonaws.com}"
           short_sha=$(git rev-parse --short HEAD)
           timestamp=$(date -u +%Y%m%d%H%M%S)
           image_tag="${short_sha}-${timestamp}"
-          image="${REGISTRY}/${ECR_REPOSITORY}:${image_tag}"
+          image="${registry}/${ECR_REPOSITORY}:${image_tag}"
           docker build -t "${image}" .
-          docker tag "${image}" "${REGISTRY}/${ECR_REPOSITORY}:latest"
+          docker tag "${image}" "${registry}/${ECR_REPOSITORY}:latest"
           docker push "${image}"
-          docker push "${REGISTRY}/${ECR_REPOSITORY}:latest"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-
+          docker push "${registry}/${ECR_REPOSITORY}:latest"
+          echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+          echo "Pushed image tag: ${image_tag}"
 
   deploy:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Verify build image output
+      - name: Construct image URI
+        id: img
         env:
-          BUILD_IMAGE: ${{ needs.build.outputs.image }}
+          IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+          REGISTRY: ${{ secrets.ECR_REGISTRY }}
         run: |
-          test -n "$BUILD_IMAGE"
-          echo "Deploying image: $BUILD_IMAGE"
+          set -euo pipefail
+          test -n "$IMAGE_TAG"
+          registry="${REGISTRY:-472824559320.dkr.ecr.us-east-1.amazonaws.com}"
+          echo "image=${registry}/${ECR_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Deploying tag: ${IMAGE_TAG}"
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -148,7 +155,7 @@ jobs:
         with:
           task-definition: task-definition.json
           container-name: ${{ env.CONTAINER_NAME }}
-          image: ${{ needs.build.outputs.image }}
+          image: ${{ steps.img.outputs.image }}
       - name: Deploy to ECS Fargate
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
